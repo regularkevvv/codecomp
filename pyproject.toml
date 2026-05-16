@@ -1,0 +1,13 @@
+[project]
+name = "codecomp"
+version = "0.1.0"
+description = "Developer working memory over agent sessions, Redis, Cognee, and LLM wikis"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "redis>=7.4.0",
+]
+
+[project.scripts]
+codecomp = "codecomp.cli.main:main"
+codecomp-tool = "codecomp.tool.main:main"
