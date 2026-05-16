@@ -46,6 +46,10 @@ class CodecompConfig:
     def registry_path(self) -> Path:
         return self.state_dir / "wiki_registry.json"
 
+    @property
+    def ingestion_cursors_path(self) -> Path:
+        return self.state_dir / "ingest_cursors.json"
+
     def ensure_dirs(self) -> None:
         for path in (self.home, self.wikis_dir, self.raw_dir, self.state_dir):
             path.mkdir(parents=True, exist_ok=True)

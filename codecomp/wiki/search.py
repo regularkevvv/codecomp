@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from codecomp.config import CodecompConfig
+from codecomp.search import best_match_term, search_score
 from codecomp.wiki.files import iter_wiki_markdown, wiki_path
 
 
@@ -14,6 +15,7 @@ class WikiSearchResult:
     wiki: str
     path: str
     excerpt: str
+    score: int
 
 
 def search_wiki_files(
@@ -23,26 +25,25 @@ def search_wiki_files(
     wikis: list[str],
     limit: int = 10,
 ) -> list[WikiSearchResult]:
-    needle = query.casefold()
-    results: list[WikiSearchResult] = []
+    ranked: list[WikiSearchResult] = []
     for wiki in wikis:
         root = wiki_path(config.wikis_dir, wiki)
         if not root.exists():
             continue
         for path in iter_wiki_markdown(config.wikis_dir, wiki):
             text = path.read_text(encoding="utf-8")
-            if needle not in text.casefold():
+            score = search_score(text, query)
+            if score <= 0:
                 continue
-            results.append(
+            ranked.append(
                 WikiSearchResult(
                     wiki=wiki,
                     path=str(path.relative_to(root)),
-                    excerpt=_excerpt(text, needle),
+                    excerpt=_excerpt(text, best_match_term(text, query)),
+                    score=score,
                 )
             )
-            if len(results) >= limit:
-                return results
-    return results
+    return sorted(ranked, key=lambda result: result.score, reverse=True)[:limit]
 
 
 def _excerpt(text: str, needle: str) -> str:

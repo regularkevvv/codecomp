@@ -54,6 +54,32 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "get-memory":
             return _print(handle_tool_call(config, "get_memory", {"id": args.id}))
 
+        if args.command == "stats":
+            return _print(handle_tool_call(config, "stats", {"cwd": args.cwd or str(Path.cwd())}))
+
+        if args.command == "recent":
+            return _print(
+                handle_tool_call(
+                    config,
+                    "recent",
+                    {"wiki": args.wiki, "limit": args.limit},
+                )
+            )
+
+        if args.command == "ask":
+            return _print(
+                handle_tool_call(
+                    config,
+                    "ask",
+                    {
+                        "query": args.query,
+                        "wiki": args.wiki,
+                        "cwd": args.cwd or str(Path.cwd()),
+                        "top_k": args.top_k,
+                    },
+                )
+            )
+
         if args.command == "call":
             payload = json.loads(sys.stdin.read() or "{}")
             result = handle_tool_call(config, payload["name"], payload.get("arguments") or {})
@@ -88,12 +114,25 @@ def build_parser() -> argparse.ArgumentParser:
     get = subcommands.add_parser("get-memory", help="Fetch a raw memory by id")
     get.add_argument("id")
 
+    stats = subcommands.add_parser("stats", help="Return memory stats and active wikis")
+    stats.add_argument("--cwd")
+
+    recent = subcommands.add_parser("recent", help="Return recent raw memories")
+    recent.add_argument("--wiki")
+    recent.add_argument("--limit", type=int, default=10)
+
+    ask = subcommands.add_parser("ask", help="Ask a question using Cognee retrieval first")
+    ask.add_argument("query")
+    ask.add_argument("--wiki")
+    ask.add_argument("--cwd")
+    ask.add_argument("--top-k", type=int, default=5)
+
     subcommands.add_parser("call", help="Read a JSON tool call from stdin")
     return parser
 
 
 def _print(result: Any, *, ok: bool = True) -> int:
-    print(json.dumps({"ok": ok, "result": result} if ok else {"ok": False, **result}, indent=2))
+    print(json.dumps({"ok": ok, "result": result} if ok else {"ok": False, **result}, indent=2, default=str))
     return 0 if ok else 1
 
 

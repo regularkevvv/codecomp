@@ -34,12 +34,33 @@ remains the fast filterable raw-memory layer.
 
 ```bash
 codecomp init
-codecomp wiki create coding::codecomp --root ~/dev/opensource/codecomp
+codecomp wiki create opensource::codecomp --root ~/dev/opensource/codecomp
 codecomp wiki active --cwd ~/dev/opensource/codecomp
-codecomp ingest --provider claude --limit 25
+codecomp ingest --limit 25
+codecomp distill --wiki opensource::codecomp --limit 25
+codecomp serve --distill
 codecomp search wiki preferences
 codecomp lint
+codecomp status
 codecomp-tool tools
 codecomp-tool active-wikis --cwd ~/dev/opensource/codecomp
 codecomp-tool search-wiki preferences
+codecomp-tool search-raw codecomp --wiki opensource::codecomp
+codecomp-tool stats
+codecomp-tool recent --limit 5
 ```
+
+`wiki create` prints the markdown paths for the wiki. The wiki instructions live
+in `what.md`, for example:
+
+```text
+~/.codecomp/wikis/opensource/codecomp/what.md
+```
+
+`ingest` scans known provider locations by default and maps each memory to wikis
+from provider metadata or provider project folders. Use `--provider cursor` only
+when you want to limit the scan to one provider.
+
+`distill` is the LLM/Cognee step. It loads `OPENAI_API_KEY` from `.env`, reads
+pending Redis memories for a wiki, stores the distilled knowledge in Cognee, and
+then writes the markdown wiki artifact. `ingest` does not perform LLM calls.

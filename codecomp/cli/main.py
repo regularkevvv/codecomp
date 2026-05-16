@@ -5,12 +5,17 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from redis.exceptions import RedisError
 
+from codecomp.ask import ask_wiki
 from codecomp.config import load_config
+from codecomp.distill import distill_wiki
+from codecomp.ingest.cursor import IngestionCursorStore
 from codecomp.lint import lint_wiki
 from codecomp.server import run_once
 from codecomp.storage import RedisRawMemoryStore
 from codecomp.wiki import WikiRegistry
+from codecomp.wiki.files import wiki_path
 from codecomp.wiki.search import search_wiki_files
 
 
@@ -31,17 +36,19 @@ def main(argv: list[str] | None = None) -> int:
         registry = WikiRegistry(config)
         if args.wiki_command == "create":
             record = registry.create(args.ref, root=args.root, description=args.description or "")
-            print(json.dumps(record.__dict__, indent=2))
+            print(json.dumps(_wiki_create_payload(config, record.ref, record.__dict__), indent=2, default=str))
             return 0
         if args.wiki_command == "active":
             cwd = args.cwd or str(Path.cwd())
-            print(json.dumps([record.__dict__ for record in registry.active_for_cwd(cwd)], indent=2))
+            print(json.dumps([record.__dict__ for record in registry.active_for_cwd(cwd)], indent=2, default=str))
             return 0
         if args.wiki_command == "list":
-            print(json.dumps([record.__dict__ for record in registry.list()], indent=2))
+            print(json.dumps([record.__dict__ for record in registry.list()], indent=2, default=str))
             return 0
 
     if args.command == "ingest":
+        if args.provider == "all" and args.root:
+            parser.error("--root can only be used with a single --provider")
         count = run_once(
             config,
             provider=args.provider,
@@ -56,15 +63,27 @@ def main(argv: list[str] | None = None) -> int:
         if args.search_command == "raw":
             store = RedisRawMemoryStore(config.redis)
             results = store.search(args.query, wiki=args.wiki, provider=args.provider, limit=args.limit)
-            print(json.dumps([memory.to_dict() for memory in results], indent=2))
+            print(json.dumps([memory.to_dict() for memory in results], indent=2, default=str))
             return 0
         if args.search_command == "wiki":
             registry = WikiRegistry(config)
             active = [record.ref for record in registry.active_for_cwd(args.cwd or str(Path.cwd()))]
             wikis = [args.wiki] if args.wiki else active
             results = search_wiki_files(config, args.query, wikis=wikis, limit=args.limit)
-            print(json.dumps([result.__dict__ for result in results], indent=2))
+            print(json.dumps([result.__dict__ for result in results], indent=2, default=str))
             return 0
+
+    if args.command == "ask":
+        registry = WikiRegistry(config)
+        wiki_refs = [args.wiki] if args.wiki else [
+            record.ref for record in registry.active_for_cwd(args.cwd or str(Path.cwd()))
+        ]
+        results = [
+            ask_wiki(config, query=args.query, wiki_ref=wiki_ref, top_k=args.top_k).__dict__
+            for wiki_ref in wiki_refs
+        ]
+        print(json.dumps(results, indent=2, default=str))
+        return 0
 
     if args.command == "lint":
         registry = WikiRegistry(config)
@@ -75,18 +94,77 @@ def main(argv: list[str] | None = None) -> int:
         proposals = []
         for wiki_ref in wiki_refs:
             proposals.extend(proposal.to_dict() for proposal in lint_wiki(config, wiki_ref))
-        print(json.dumps(proposals, indent=2))
+        print(json.dumps(proposals, indent=2, default=str))
+        return 0
+
+    if args.command == "distill":
+        registry = WikiRegistry(config)
+        wiki_refs = [args.wiki] if args.wiki else [
+            record.ref for record in registry.active_for_cwd(args.cwd or str(Path.cwd()))
+        ]
+        results = [
+            distill_wiki(config, wiki_ref=wiki_ref, limit=args.limit, model=args.model)
+            for wiki_ref in wiki_refs
+        ]
+        print(json.dumps(results, indent=2, default=str))
+        return 0
+
+    if args.command == "status":
+        registry = WikiRegistry(config)
+        store = RedisRawMemoryStore(config.redis)
+        try:
+            redis_ok = store.ping()
+            redis_error = None
+            redis_stats = store.stats()
+        except RedisError as exc:
+            redis_ok = False
+            redis_error = str(exc)
+            redis_stats = {}
+
+        payload = {
+            "home": str(config.home),
+            "wikis_dir": str(config.wikis_dir),
+            "raw_dir": str(config.raw_dir),
+            "state_dir": str(config.state_dir),
+            "redis": {
+                "url": config.redis.url,
+                "instance": config.redis.instance_id,
+                "ok": redis_ok,
+                "error": redis_error,
+                "stats": redis_stats,
+            },
+            "wikis": [record.__dict__ for record in registry.list()],
+            "ingestion_cursors": [
+                record.__dict__ for record in IngestionCursorStore(config.ingestion_cursors_path).all()
+            ],
+        }
+        print(json.dumps(payload, indent=2, default=str))
         return 0
 
     if args.command == "serve":
-        count = run_once(
+        if args.provider == "all" and args.root:
+            parser.error("--root can only be used with a single --provider")
+        ingested = run_once(
             config,
             provider=args.provider,
             root=Path(args.root).expanduser() if args.root else None,
             cwd=args.cwd or str(Path.cwd()),
             limit=args.limit,
         )
-        print(f"Server one-shot complete: ingested {count} memories")
+        payload = {"ingested": ingested, "distill": []}
+        if args.distill:
+            registry = WikiRegistry(config)
+            wiki_refs = [record.ref for record in registry.list()]
+            payload["distill"] = [
+                distill_wiki(
+                    config,
+                    wiki_ref=wiki_ref,
+                    limit=args.distill_limit,
+                    model=args.model,
+                )
+                for wiki_ref in wiki_refs
+            ]
+        print(json.dumps(payload, indent=2, default=str))
         return 0
 
     parser.print_help()
@@ -110,9 +188,9 @@ def build_parser() -> argparse.ArgumentParser:
     wiki_subcommands.add_parser("list", help="List registered wikis")
 
     ingest = subcommands.add_parser("ingest", help="Scan provider history into Redis")
-    ingest.add_argument("--provider", required=True, choices=["claude", "codex", "cursor", "opencode"])
-    ingest.add_argument("--root", help="Override provider source root")
-    ingest.add_argument("--cwd", help="CWD used to resolve active wikis")
+    ingest.add_argument("--provider", default="all", choices=["all", "claude", "codex", "cursor", "opencode"])
+    ingest.add_argument("--root", help="Override source root for a single provider")
+    ingest.add_argument("--cwd", help="Fallback CWD if a provider record has no project context")
     ingest.add_argument("--limit", type=int, help="Maximum normalized events to ingest")
 
     search = subcommands.add_parser("search", help="Search raw memories or wiki markdown")
@@ -128,17 +206,48 @@ def build_parser() -> argparse.ArgumentParser:
     wiki_search.add_argument("--cwd")
     wiki_search.add_argument("--limit", type=int, default=10)
 
+    ask = subcommands.add_parser("ask", help="Ask a question using Cognee retrieval first")
+    ask.add_argument("query")
+    ask.add_argument("--wiki")
+    ask.add_argument("--cwd")
+    ask.add_argument("--top-k", type=int, default=5)
+
     lint = subcommands.add_parser("lint", help="Lint active wiki markdown")
     lint.add_argument("--wiki")
     lint.add_argument("--cwd")
 
+    distill = subcommands.add_parser("distill", help="Promote pending Redis memories into Cognee and wiki markdown")
+    distill.add_argument("--wiki", help="Wiki ref to distill, e.g. opensource::codecomp")
+    distill.add_argument("--cwd", help="Resolve active wikis from this CWD when --wiki is omitted")
+    distill.add_argument("--limit", type=int, default=25, help="Maximum pending memories per wiki")
+    distill.add_argument("--model", default="gpt-4.1-mini", help="OpenAI model for distillation")
+
+    subcommands.add_parser("status", help="Check storage paths, Redis, wikis, and ingestion cursors")
+
     serve = subcommands.add_parser("serve", help="Run server orchestration")
-    serve.add_argument("--provider", default="claude", choices=["claude", "codex", "cursor", "opencode"])
-    serve.add_argument("--root", help="Override provider source root")
-    serve.add_argument("--cwd", help="CWD used to resolve active wikis")
+    serve.add_argument("--provider", default="all", choices=["all", "claude", "codex", "cursor", "opencode"])
+    serve.add_argument("--root", help="Override source root for a single provider")
+    serve.add_argument("--cwd", help="Fallback CWD if a provider record has no project context")
     serve.add_argument("--limit", type=int, help="Maximum normalized events to ingest")
+    serve.add_argument("--distill", action="store_true", help="After ingesting, distill pending memories")
+    serve.add_argument("--distill-limit", type=int, default=25, help="Maximum pending memories per wiki")
+    serve.add_argument("--model", default="gpt-4.1-mini", help="OpenAI model for distillation")
 
     return parser
+
+
+def _wiki_create_payload(config, ref: str, record: dict) -> dict:
+    root = wiki_path(config.wikis_dir, ref)
+    return {
+        **record,
+        "paths": {
+            "root": str(root),
+            "instructions": str(root / "what.md"),
+            "index": str(root / "index.md"),
+            "log": str(root / "log.md"),
+            "pages": str(root / "pages"),
+        },
+    }
 
 
 if __name__ == "__main__":
