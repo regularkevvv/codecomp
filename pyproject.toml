@@ -15,6 +15,17 @@ dependencies = [
 codecomp = "codecomp.cli.main:main"
 codecomp-tool = "codecomp.tool.main:main"
 
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["codecomp*"]
+exclude = ["tests*", "skills*"]
+
+[tool.setuptools.package-data]
+codecomp = ["skills/*/SKILL.md"]
+
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",

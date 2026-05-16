@@ -52,6 +52,9 @@ def _result_payload(result: DistillationResult) -> dict[str, Any]:
 
 
 def _skills_root() -> Path:
+    packaged = Path(__file__).resolve().parents[1] / "skills"
+    if packaged.exists():
+        return packaged
     return Path(__file__).resolve().parents[2] / "skills"
 
 
