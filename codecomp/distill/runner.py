@@ -51,11 +51,16 @@ def _result_payload(result: DistillationResult) -> dict[str, Any]:
     return payload
 
 
-def _skills_root() -> Path:
-    packaged = Path(__file__).resolve().parents[1] / "skills"
-    if packaged.exists():
-        return packaged
-    return Path(__file__).resolve().parents[2] / "skills"
+def _skills_root() -> Path | None:
+    cwd_skills = Path.cwd() / "skills"
+    if cwd_skills.exists():
+        return cwd_skills
+    source_skills = Path(__file__).resolve().parents[2] / "skills"
+    try:
+        source_skills.resolve().relative_to(Path.cwd().resolve())
+    except ValueError:
+        return None
+    return source_skills if source_skills.exists() else None
 
 
 def hierarchy_targets(wiki_ref: str) -> list[str]:

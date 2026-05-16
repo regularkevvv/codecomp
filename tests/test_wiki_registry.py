@@ -60,3 +60,18 @@ def test_wiki_create_writes_rich_what_template_and_preferred_pages(tmp_path):
     assert "## Parent Promotion Rules" in what
     assert (root / "pages" / "architecture.md").exists()
     assert (root / "pages" / "workflows.md").exists()
+
+
+def test_nested_wiki_lint_checks_owned_pages(tmp_path):
+    config = CodecompConfig(home=tmp_path / "home", redis=RedisSettings())
+    registry = WikiRegistry(config)
+    registry.create("opensource::codecomp", root=str(tmp_path))
+    root = wiki_path(config.wikis_dir, "opensource::codecomp")
+    (root / "pages" / "empty.md").write_text("", encoding="utf-8")
+
+    proposals = lint_wiki(config, "opensource::codecomp")
+
+    assert any(
+        proposal.type == "empty_page" and proposal.path == "pages/empty.md"
+        for proposal in proposals
+    )

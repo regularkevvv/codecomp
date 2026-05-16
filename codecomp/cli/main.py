@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 from pathlib import Path
 from redis.exceptions import RedisError
@@ -11,7 +13,7 @@ from codecomp.ask import ask_wiki
 from codecomp.config import load_config
 from codecomp.distill import distill_wiki
 from codecomp.ingest.cursor import IngestionCursorStore
-from codecomp.lint import lint_wiki
+from codecomp.lint import agentic_lint_wiki, lint_wiki
 from codecomp.reset import reset_memory
 from codecomp.server import run_once
 from codecomp.storage import RedisRawMemoryStore
@@ -98,10 +100,31 @@ def main(argv: list[str] | None = None) -> int:
             wiki_refs = [args.wiki]
         else:
             wiki_refs = [record.ref for record in registry.active_for_cwd(args.cwd or str(Path.cwd()))]
-        proposals = []
-        for wiki_ref in wiki_refs:
-            proposals.extend(proposal.to_dict() for proposal in lint_wiki(config, wiki_ref))
-        print(json.dumps(proposals, indent=2, default=str))
+        if args.deterministic:
+            proposals = []
+            for wiki_ref in wiki_refs:
+                proposals.extend(proposal.to_dict() for proposal in lint_wiki(config, wiki_ref))
+            print(json.dumps(proposals, indent=2, default=str))
+            return 0
+
+        def run_agentic_lint():
+            return [
+                agentic_lint_wiki(
+                    config,
+                    wiki_ref,
+                    model=args.model,
+                    max_iterations=args.max_iterations,
+                    dry_run=args.dry_run,
+                ).to_dict()
+                for wiki_ref in wiki_refs
+            ]
+
+        if args.verbose:
+            results = run_agentic_lint()
+        else:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                results = run_agentic_lint()
+        print(json.dumps(results, indent=2, default=str))
         return 0
 
     if args.command == "distill":
@@ -237,9 +260,18 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--cwd")
     ask.add_argument("--top-k", type=int, default=5)
 
-    lint = subcommands.add_parser("lint", help="Lint active wiki markdown")
+    lint = subcommands.add_parser("lint", help="Agentically clean active wiki memory")
     lint.add_argument("--wiki")
     lint.add_argument("--cwd")
+    lint.add_argument("--model", default="gpt-4.1-mini", help="OpenAI model for lint cleanup")
+    lint.add_argument("--max-iterations", type=int, default=2, help="Maximum cleanup loops per wiki")
+    lint.add_argument("--dry-run", action="store_true", help="Plan cleanup actions without applying them")
+    lint.add_argument("--verbose", action="store_true", help="Show Cognee/OpenAI diagnostic logs")
+    lint.add_argument(
+        "--deterministic",
+        action="store_true",
+        help="Run only fast deterministic structural checks without Cognee/LLM cleanup",
+    )
 
     distill = subcommands.add_parser("distill", help="Promote pending Redis memories into Cognee and wiki markdown")
     distill.add_argument("--wiki", help="Wiki ref to distill, e.g. opensource::codecomp")

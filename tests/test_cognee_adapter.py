@@ -40,6 +40,61 @@ def test_prepare_environment_bridges_openai_key_to_cognee_env(monkeypatch, tmp_p
     assert (tmp_path / "home" / "cognee" / "system").exists()
 
 
+def test_prepare_environment_loads_llm_key_from_project_env(monkeypatch, tmp_path):
+    for name in (
+        "OPENAI_API_KEY",
+        "LLM_API_KEY",
+        "EMBEDDING_API_KEY",
+        "BAML_LLM_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text("LLM_API_KEY=env-llm-key\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+
+    config = CodecompConfig(home=tmp_path / "home", redis=RedisSettings())
+
+    prepare_cognee_environment(config, model="gpt-4.1-mini")
+
+    assert os.environ["OPENAI_API_KEY"] == "env-llm-key"
+    assert os.environ["LLM_API_KEY"] == "env-llm-key"
+    assert os.environ["EMBEDDING_API_KEY"] == "env-llm-key"
+    assert os.environ["BAML_LLM_API_KEY"] == "env-llm-key"
+
+
+def test_prepare_environment_loads_openai_key_from_codecomp_home_env(monkeypatch, tmp_path):
+    for name in (
+        "OPENAI_API_KEY",
+        "LLM_API_KEY",
+        "EMBEDDING_API_KEY",
+        "BAML_LLM_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    config = CodecompConfig(home=tmp_path / "home", redis=RedisSettings())
+    config.home.mkdir(parents=True)
+    (config.home / ".env").write_text("OPENAI_API_KEY=home-openai-key\n", encoding="utf-8")
+    empty_cwd = tmp_path / "empty"
+    empty_cwd.mkdir()
+    monkeypatch.chdir(empty_cwd)
+
+    prepare_cognee_environment(config, model="gpt-4.1-mini")
+
+    assert os.environ["OPENAI_API_KEY"] == "home-openai-key"
+    assert os.environ["LLM_API_KEY"] == "home-openai-key"
+
+
+def test_prepare_environment_allows_packaged_skill_roots(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("COGNEE_SKILL_SOURCE_ROOTS", raising=False)
+    config = CodecompConfig(home=tmp_path / "home", redis=RedisSettings())
+
+    prepare_cognee_environment(config, model="gpt-4.1-mini")
+
+    roots = os.environ["COGNEE_SKILL_SOURCE_ROOTS"].split(os.pathsep)
+    assert any(root.endswith("codecomp/skills") for root in roots)
+
+
 def test_cognee_remember_runs_per_written_wiki_dataset(monkeypatch, tmp_path):
     calls = []
 

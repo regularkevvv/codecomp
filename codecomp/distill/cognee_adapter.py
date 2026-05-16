@@ -37,7 +37,7 @@ class CogneeDistiller:
         config: CodecompConfig,
         wiki_ref: str,
         target_wikis: list[str] | None = None,
-        skills_root: Path,
+        skills_root: Path | None,
         model: str = "gpt-4.1-mini",
     ):
         self.config = config
@@ -150,7 +150,7 @@ class CogneeDistiller:
 
         for wiki_ref in sorted({write.wiki_ref for write in writes}):
             dataset = f"codecomp::{wiki_ref}"
-            if self.skills_root.exists():
+            if self.skills_root and self.skills_root.exists():
                 await cognee.remember(
                     str(self.skills_root),
                     dataset_name=dataset,
@@ -200,12 +200,13 @@ Reason: {write.reason}
 
 
 def prepare_cognee_environment(config: CodecompConfig, *, model: str) -> None:
-    load_dotenv()
-    openai_key = os.environ.get("OPENAI_API_KEY")
-    if openai_key:
-        os.environ.setdefault("LLM_API_KEY", openai_key)
-        os.environ.setdefault("EMBEDDING_API_KEY", openai_key)
-        os.environ.setdefault("BAML_LLM_API_KEY", openai_key)
+    _load_env_files(config)
+    api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
+    if api_key:
+        os.environ.setdefault("OPENAI_API_KEY", api_key)
+        os.environ.setdefault("LLM_API_KEY", api_key)
+        os.environ.setdefault("EMBEDDING_API_KEY", api_key)
+        os.environ.setdefault("BAML_LLM_API_KEY", api_key)
 
     cognee_root = config.home / "cognee"
     data_root = cognee_root / "data"
@@ -221,6 +222,7 @@ def prepare_cognee_environment(config: CodecompConfig, *, model: str) -> None:
     os.environ.setdefault("COGNEE_LOGS_DIR", str(logs_root))
     os.environ.setdefault("LLM_MODEL", _cognee_model_name(model))
     os.environ.setdefault("BAML_LLM_MODEL", model.split("/")[-1])
+    _allow_packaged_skill_roots()
 
 
 def _target_wiki_instructions(config: CodecompConfig, target_wikis: list[str]) -> dict[str, str]:
@@ -302,3 +304,39 @@ def _cognee_model_name(model: str) -> str:
     if "/" in model:
         return model
     return f"openai/{model}"
+
+
+def _load_env_files(config: CodecompConfig) -> None:
+    for env_path in _candidate_env_paths(config):
+        load_dotenv(env_path, override=False)
+
+
+def _candidate_env_paths(config: CodecompConfig) -> list[Path]:
+    paths: list[Path] = []
+    current = Path.cwd().resolve()
+    paths.extend(parent / ".env" for parent in (current, *current.parents))
+    paths.append(config.home / ".env")
+
+    unique = []
+    seen = set()
+    for path in paths:
+        if path in seen or not path.exists():
+            continue
+        seen.add(path)
+        unique.append(path)
+    return unique
+
+
+def _allow_packaged_skill_roots() -> None:
+    roots = []
+    packaged = Path(__file__).resolve().parents[1] / "skills"
+    source = Path(__file__).resolve().parents[2] / "skills"
+    for path in (packaged, source):
+        if path.exists():
+            roots.append(str(path))
+
+    existing = os.environ.get("COGNEE_SKILL_SOURCE_ROOTS", "")
+    existing_roots = [root for root in existing.split(os.pathsep) if root]
+    merged = list(dict.fromkeys([*existing_roots, *roots]))
+    if merged:
+        os.environ["COGNEE_SKILL_SOURCE_ROOTS"] = os.pathsep.join(merged)

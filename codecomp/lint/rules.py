@@ -44,8 +44,8 @@ def lint_wiki(config: CodecompConfig, wiki_ref: str) -> list[LintProposal]:
 
     proposals: list[LintProposal] = []
     proposals.extend(_required_file_checks(root, wiki_ref))
-    proposals.extend(_empty_page_checks(root, wiki_ref))
-    proposals.extend(_duplicate_heading_checks(root, wiki_ref))
+    proposals.extend(_empty_page_checks(config.wikis_dir, root, wiki_ref))
+    proposals.extend(_duplicate_heading_checks(config.wikis_dir, root, wiki_ref))
     return proposals
 
 
@@ -69,9 +69,9 @@ def _required_file_checks(root: Path, wiki_ref: str) -> list[LintProposal]:
     return proposals
 
 
-def _empty_page_checks(root: Path, wiki_ref: str) -> list[LintProposal]:
+def _empty_page_checks(wikis_dir: Path, root: Path, wiki_ref: str) -> list[LintProposal]:
     proposals = []
-    for path in iter_wiki_markdown(root.parent, wiki_ref):
+    for path in iter_wiki_markdown(wikis_dir, wiki_ref):
         text = path.read_text(encoding="utf-8").strip()
         if not text:
             proposals.append(
@@ -86,9 +86,9 @@ def _empty_page_checks(root: Path, wiki_ref: str) -> list[LintProposal]:
     return proposals
 
 
-def _duplicate_heading_checks(root: Path, wiki_ref: str) -> list[LintProposal]:
+def _duplicate_heading_checks(wikis_dir: Path, root: Path, wiki_ref: str) -> list[LintProposal]:
     headings: dict[str, list[str]] = {}
-    for path in iter_wiki_markdown(root.parent, wiki_ref):
+    for path in iter_wiki_markdown(wikis_dir, wiki_ref):
         for line in path.read_text(encoding="utf-8").splitlines():
             if not line.startswith("#"):
                 continue
