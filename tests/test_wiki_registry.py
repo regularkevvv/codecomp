@@ -1,6 +1,6 @@
 from codecomp.config import CodecompConfig, RedisSettings
 from codecomp.lint import lint_wiki
-from codecomp.wiki.files import iter_wiki_markdown
+from codecomp.wiki.files import WikiProfile, iter_wiki_markdown, wiki_path
 from codecomp.wiki.registry import WikiRegistry
 
 
@@ -33,3 +33,30 @@ def test_parent_wiki_markdown_iteration_excludes_child_wiki_pages(tmp_path):
     assert "pages/overview.md" in parent_paths
     assert all(not path.startswith("codecomp/") for path in parent_paths)
     assert lint_wiki(config, "coding") == []
+
+
+def test_wiki_create_writes_rich_what_template_and_preferred_pages(tmp_path):
+    config = CodecompConfig(home=tmp_path / "home", redis=RedisSettings())
+    registry = WikiRegistry(config)
+    registry.create(
+        "opensource::codecomp",
+        root=str(tmp_path),
+        profile=WikiProfile(
+            purpose="Explain Codecomp.",
+            scope="This repo and its memory system.",
+            include=["architecture", "workflows"],
+            exclude=["private secrets"],
+            preferred_pages=["pages/architecture.md", "workflows"],
+        ),
+    )
+
+    root = wiki_path(config.wikis_dir, "opensource::codecomp")
+    what = (root / "what.md").read_text(encoding="utf-8")
+
+    assert "## Purpose" in what
+    assert "Explain Codecomp." in what
+    assert "- architecture" in what
+    assert "- private secrets" in what
+    assert "## Parent Promotion Rules" in what
+    assert (root / "pages" / "architecture.md").exists()
+    assert (root / "pages" / "workflows.md").exists()

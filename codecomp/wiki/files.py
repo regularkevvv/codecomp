@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
 
 
 SUPER_WIKI = "super::"
+
+
+@dataclass(frozen=True)
+class WikiProfile:
+    purpose: str = ""
+    scope: str = ""
+    include: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)
+    preferred_pages: list[str] = field(default_factory=list)
 
 
 def wiki_parts(wiki_ref: str) -> list[str]:
@@ -23,15 +33,18 @@ def wiki_path(wikis_dir: Path, wiki_ref: str) -> Path:
     return path
 
 
-def ensure_wiki_files(wikis_dir: Path, wiki_ref: str) -> Path:
+def ensure_wiki_files(wikis_dir: Path, wiki_ref: str, profile: WikiProfile | None = None) -> Path:
     root = wiki_path(wikis_dir, wiki_ref)
     pages = root / "pages"
     pages.mkdir(parents=True, exist_ok=True)
 
-    _write_if_missing(root / "what.md", _what_template(wiki_ref))
+    _write_if_missing(root / "what.md", _what_template(wiki_ref, profile or WikiProfile()))
     _write_if_missing(root / "index.md", _index_template(wiki_ref))
     _write_if_missing(root / "log.md", f"# {wiki_ref} Log\n\n")
     _write_if_missing(root / "pages" / "overview.md", _overview_template(wiki_ref))
+    for page in (profile or WikiProfile()).preferred_pages:
+        normalized = _page_path(page)
+        _write_if_missing(root / normalized, f"# {_title_from_page(normalized)}\n\n")
     return root
 
 
@@ -58,29 +71,68 @@ def _write_if_missing(path: Path, content: str) -> None:
         path.write_text(content, encoding="utf-8")
 
 
-def _what_template(wiki_ref: str) -> str:
+def _what_template(wiki_ref: str, profile: WikiProfile) -> str:
     if wiki_ref == SUPER_WIKI:
-        scope = (
+        default_purpose = (
+            "Maintain a very compact global companion memory across all sessions."
+        )
+        default_scope = (
             "Global companion wiki. Learn durable user preferences, recurring "
             "workflows, cross-tool conventions, and high-confidence facts across all sessions."
         )
     else:
-        scope = (
+        default_purpose = "Maintain durable knowledge for this wiki."
+        default_scope = (
             "User-defined wiki. Maintain durable knowledge for this wiki's declared "
             "scope, roots, and related sessions."
         )
+    purpose = profile.purpose or default_purpose
+    scope = profile.scope or default_scope
+    include = profile.include or ["Durable facts", "Preferences", "Workflows", "Conventions"]
+    exclude = profile.exclude or ["Raw transcript dumps", "One-off noise", "Low-confidence guesses"]
+    preferred_pages = profile.preferred_pages or _default_pages(wiki_ref)
 
     return f"""# What: {wiki_ref}
+
+## Purpose
+
+{purpose}
 
 ## Scope
 
 {scope}
+
+## Include
+
+{_markdown_list(include)}
+
+## Exclude
+
+{_markdown_list(exclude)}
+
+## Preferred Pages
+
+{_markdown_list(preferred_pages)}
 
 ## Ingest Rules
 
 - Preserve raw memories in Redis; do not rewrite source transcripts.
 - Promote only durable facts, preferences, workflows, conventions, and recurring corrections.
 - Keep source memory IDs or source paths attached to important claims.
+
+## Distillation Rules
+
+- Write knowledge to the most specific wiki where it belongs.
+- Use parent wikis only for reusable patterns that apply beyond one project.
+- Use `super::` only for durable user preferences and a brief current-focus note.
+- Prefer updating topic pages over creating a catch-all page.
+- Keep source memory IDs attached to claims when possible.
+
+## Parent Promotion Rules
+
+- Promote to parent wikis when the memory teaches a reusable pattern.
+- Do not promote project-only implementation details to parent wikis.
+- Promote to `super::` sparingly and keep entries short.
 
 ## Query Rules
 
@@ -115,3 +167,32 @@ def _overview_template(wiki_ref: str) -> str:
 
 This page is maintained by Codecomp distillation runs.
 """
+
+
+def _markdown_list(items: list[str]) -> str:
+    return "\n".join(f"- {item}" for item in items)
+
+
+def _default_pages(wiki_ref: str) -> list[str]:
+    if wiki_ref == SUPER_WIKI:
+        return ["pages/recent-focus.md", "pages/preferences.md", "pages/workflows.md"]
+    return [
+        "pages/overview.md",
+        "pages/architecture.md",
+        "pages/workflows.md",
+        "pages/preferences.md",
+        "pages/open-questions.md",
+    ]
+
+
+def _page_path(page: str) -> Path:
+    path = Path(page.strip())
+    if path.suffix != ".md":
+        path = path.with_suffix(".md")
+    if not str(path).startswith("pages/") and path.name not in {"what.md", "index.md", "log.md"}:
+        path = Path("pages") / path
+    return path
+
+
+def _title_from_page(path: Path) -> str:
+    return path.stem.replace("-", " ").replace("_", " ").title()

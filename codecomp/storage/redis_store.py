@@ -172,6 +172,12 @@ class RedisRawMemoryStore:
             count += 1
         return count
 
+    def delete_all(self) -> int:
+        keys = list(self.client.scan_iter(f"{self.settings.key_prefix}:*"))
+        if not keys:
+            return 0
+        return int(self.client.delete(*keys))
+
     def _raw_key(self, memory_id: str) -> str:
         return f"{self.settings.key_prefix}:raw:{memory_id}"
 

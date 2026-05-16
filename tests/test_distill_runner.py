@@ -25,17 +25,37 @@ class FakeStore:
 
 
 class FakeDistiller:
-    def __init__(self, *, config, wiki_ref, skills_root, model):
+    def __init__(self, *, config, wiki_ref, target_wikis, skills_root, model):
         self.wiki_ref = wiki_ref
+        self.target_wikis = target_wikis
 
     def distill(self, memories):
         return DistillationResult(
             wiki=self.wiki_ref,
             dataset=f"codecomp::{self.wiki_ref}",
             memories_processed=len(memories),
-            summary="## Durable Facts\n\n- Use uv.",
-            markdown_paths={"page": "/tmp/page.md"},
+            summary="## Planned Wiki Writes",
+            markdown_paths={"writes": [{"page": "/tmp/page.md"}]},
             cognee_status="remembered",
+            accepted_writes=[
+                {
+                    "wiki_ref": self.wiki_ref,
+                    "page_path": "pages/workflows.md",
+                    "operation": "append",
+                    "markdown": "- Use uv.",
+                    "source_memory_ids": [memory.id for memory in memories],
+                    "reason": "Project workflow.",
+                },
+                {
+                    "wiki_ref": "opensource",
+                    "page_path": "pages/workflows.md",
+                    "operation": "append",
+                    "markdown": "- Prefer scoped package tooling notes.",
+                    "source_memory_ids": [memory.id for memory in memories],
+                    "reason": "Reusable open-source workflow.",
+                },
+            ],
+            written_wikis=[self.wiki_ref, "opensource"],
         )
 
 
@@ -49,5 +69,14 @@ def test_distill_wiki_marks_memories_after_cognee_success(monkeypatch, tmp_path)
     result = runner.distill_wiki(config, wiki_ref="opensource::codecomp")
 
     assert result["cognee_status"] == "remembered"
-    assert result["marked_distilled"] == 1
+    assert result["target_wikis"] == ["super::", "opensource", "opensource::codecomp"]
+    assert result["marked_distilled"] == {"opensource": 1, "opensource::codecomp": 1}
     assert result["pending_remaining"] == 0
+
+
+def test_hierarchy_targets_include_super_parents_and_specific():
+    assert runner.hierarchy_targets("opensource::codecomp") == [
+        "super::",
+        "opensource",
+        "opensource::codecomp",
+    ]

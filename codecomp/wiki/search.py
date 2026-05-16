@@ -35,12 +35,13 @@ def search_wiki_files(
             score = search_score(text, query)
             if score <= 0:
                 continue
+            relative = str(path.relative_to(root))
             ranked.append(
                 WikiSearchResult(
                     wiki=wiki,
-                    path=str(path.relative_to(root)),
+                    path=relative,
                     excerpt=_excerpt(text, best_match_term(text, query)),
-                    score=score,
+                    score=score + _content_priority(relative),
                 )
             )
     return sorted(ranked, key=lambda result: result.score, reverse=True)[:limit]
@@ -54,3 +55,11 @@ def _excerpt(text: str, needle: str) -> str:
     start = max(0, idx - 120)
     end = min(len(text), idx + len(needle) + 120)
     return text[start:end].strip()
+
+
+def _content_priority(relative_path: str) -> int:
+    if relative_path.startswith("pages/"):
+        return 2
+    if relative_path == "what.md":
+        return -2
+    return 0

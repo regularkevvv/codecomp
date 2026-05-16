@@ -12,10 +12,11 @@ from codecomp.config import load_config
 from codecomp.distill import distill_wiki
 from codecomp.ingest.cursor import IngestionCursorStore
 from codecomp.lint import lint_wiki
+from codecomp.reset import reset_memory
 from codecomp.server import run_once
 from codecomp.storage import RedisRawMemoryStore
 from codecomp.wiki import WikiRegistry
-from codecomp.wiki.files import wiki_path
+from codecomp.wiki.files import WikiProfile, wiki_path
 from codecomp.wiki.search import search_wiki_files
 
 
@@ -35,7 +36,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "wiki":
         registry = WikiRegistry(config)
         if args.wiki_command == "create":
-            record = registry.create(args.ref, root=args.root, description=args.description or "")
+            profile = _wiki_profile_from_args(args)
+            record = registry.create(
+                args.ref,
+                root=args.root,
+                description=args.description or profile.purpose,
+                profile=profile,
+            )
             print(json.dumps(_wiki_create_payload(config, record.ref, record.__dict__), indent=2, default=str))
             return 0
         if args.wiki_command == "active":
@@ -141,6 +148,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, indent=2, default=str))
         return 0
 
+    if args.command == "reset-memory":
+        if not args.yes:
+            parser.error("reset-memory is destructive; rerun with --yes to confirm")
+        result = reset_memory(config)
+        print(json.dumps(result.__dict__, indent=2, default=str))
+        return 0
+
     if args.command == "serve":
         if args.provider == "all" and args.root:
             parser.error("--root can only be used with a single --provider")
@@ -183,6 +197,17 @@ def build_parser() -> argparse.ArgumentParser:
     wiki_create.add_argument("ref", help="Wiki ref, e.g. coding::codecomp")
     wiki_create.add_argument("--root", help="Filesystem root that activates this wiki")
     wiki_create.add_argument("--description", help="Human-readable wiki description")
+    wiki_create.add_argument("--interactive", action="store_true", help="Prompt for what.md fields")
+    wiki_create.add_argument("--purpose", help="Purpose to place in what.md")
+    wiki_create.add_argument("--scope", help="Scope to place in what.md")
+    wiki_create.add_argument("--include", action="append", default=[], help="Topic to include; repeatable")
+    wiki_create.add_argument("--exclude", action="append", default=[], help="Topic to exclude; repeatable")
+    wiki_create.add_argument(
+        "--preferred-page",
+        action="append",
+        default=[],
+        help="Preferred wiki page path; repeatable",
+    )
     wiki_active = wiki_subcommands.add_parser("active", help="Show active wikis for a cwd")
     wiki_active.add_argument("--cwd")
     wiki_subcommands.add_parser("list", help="List registered wikis")
@@ -224,6 +249,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     subcommands.add_parser("status", help="Check storage paths, Redis, wikis, and ingestion cursors")
 
+    reset = subcommands.add_parser("reset-memory", help="Delete Codecomp runtime memory and Redis keys")
+    reset.add_argument("--yes", action="store_true", help="Confirm destructive reset")
+
     serve = subcommands.add_parser("serve", help="Run server orchestration")
     serve.add_argument("--provider", default="all", choices=["all", "claude", "codex", "cursor", "opencode"])
     serve.add_argument("--root", help="Override source root for a single provider")
@@ -248,6 +276,40 @@ def _wiki_create_payload(config, ref: str, record: dict) -> dict:
             "pages": str(root / "pages"),
         },
     }
+
+
+def _wiki_profile_from_args(args) -> WikiProfile:
+    if not args.interactive:
+        return WikiProfile(
+            purpose=args.purpose or "",
+            scope=args.scope or "",
+            include=args.include or [],
+            exclude=args.exclude or [],
+            preferred_pages=args.preferred_page or [],
+        )
+
+    print(f"Configuring wiki `{args.ref}`. Leave a field blank to use defaults.")
+    purpose = args.purpose or input("Purpose: ").strip()
+    scope = args.scope or input("Scope: ").strip()
+    include = args.include or _split_prompt("Include topics (comma separated): ")
+    exclude = args.exclude or _split_prompt("Exclude topics (comma separated): ")
+    preferred_pages = args.preferred_page or _split_prompt(
+        "Preferred pages (comma separated, e.g. pages/architecture.md): "
+    )
+    return WikiProfile(
+        purpose=purpose,
+        scope=scope,
+        include=include,
+        exclude=exclude,
+        preferred_pages=preferred_pages,
+    )
+
+
+def _split_prompt(prompt: str) -> list[str]:
+    value = input(prompt).strip()
+    if not value:
+        return []
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 if __name__ == "__main__":

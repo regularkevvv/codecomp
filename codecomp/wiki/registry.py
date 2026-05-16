@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from codecomp.config import CodecompConfig
-from codecomp.wiki.files import SUPER_WIKI, ensure_wiki_files
+from codecomp.wiki.files import SUPER_WIKI, WikiProfile, ensure_wiki_files
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class WikiRegistry:
         *,
         root: str | None = None,
         description: str = "",
+        profile: WikiProfile | None = None,
     ) -> WikiRecord:
         records = {record.ref: record for record in self.list()}
         roots = list(records.get(ref, WikiRecord(ref=ref, roots=[])).roots)
@@ -42,7 +43,7 @@ class WikiRegistry:
         record = WikiRecord(ref=ref, roots=roots, description=description)
         records[ref] = record
         self._write_records(records.values())
-        ensure_wiki_files(self.config.wikis_dir, ref)
+        ensure_wiki_files(self.config.wikis_dir, ref, profile=profile)
 
         for parent in _parents(ref):
             if parent not in records:

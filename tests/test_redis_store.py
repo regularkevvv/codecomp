@@ -64,9 +64,19 @@ class FakeRedis:
 
     def scan_iter(self, pattern):
         prefix = pattern.removesuffix("*")
-        for key in sorted(self.sets):
+        keys = set(self.sets).union(self.values).union(self.zsets)
+        for key in sorted(keys):
             if key.startswith(prefix):
                 yield key
+
+    def delete(self, *keys):
+        removed = 0
+        for key in keys:
+            for mapping in (self.values, self.sets, self.zsets):
+                if key in mapping:
+                    del mapping[key]
+                    removed += 1
+        return removed
 
 
 def test_store_tracks_pending_and_distilled_by_wiki():
@@ -87,3 +97,15 @@ def test_store_tracks_pending_and_distilled_by_wiki():
     assert store.pending_distill("opensource::codecomp") == []
     stats = store.stats()
     assert stats["distilled"]["opensource::codecomp"] == 1
+
+
+def test_delete_all_removes_only_codecomp_prefix_keys():
+    store = RedisRawMemoryStore.__new__(RedisRawMemoryStore)
+    store.settings = RedisSettings(instance_id="tests")
+    store.client = FakeRedis()
+    store.client.values["codecomp:tests:raw:1"] = "value"
+    store.client.sets["codecomp:tests:idx:all"] = {"1"}
+    store.client.values["other:key"] = "value"
+
+    assert store.delete_all() == 2
+    assert "other:key" in store.client.values

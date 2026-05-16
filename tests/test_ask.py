@@ -26,7 +26,7 @@ def test_ask_wiki_uses_cognee_and_includes_fallback_evidence(monkeypatch, tmp_pa
     config = CodecompConfig(home=tmp_path / "home", redis=RedisSettings())
     ensure_wiki_files(config.wikis_dir, "opensource::codecomp")
     root = wiki_path(config.wikis_dir, "opensource::codecomp")
-    (root / "pages" / "distilled.md").write_text(
+    (root / "pages" / "overview.md").write_text(
         "Distillation writes durable wiki knowledge.",
         encoding="utf-8",
     )
