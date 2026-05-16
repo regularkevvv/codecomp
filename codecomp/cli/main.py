@@ -11,6 +11,7 @@ from redis.exceptions import RedisError
 
 from codecomp.ask import ask_wiki
 from codecomp.config import load_config
+from codecomp.daemon import DaemonSettings, daemon_status, start_daemon, stop_daemon
 from codecomp.distill import distill_wiki
 from codecomp.ingest.cursor import IngestionCursorStore
 from codecomp.lint import agentic_lint_wiki, lint_wiki
@@ -178,6 +179,31 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result.__dict__, indent=2, default=str))
         return 0
 
+    if args.command == "daemon":
+        if args.daemon_command == "start":
+            result = start_daemon(
+                config,
+                DaemonSettings(
+                    cwd=str(Path(args.cwd or Path.cwd()).expanduser().resolve()),
+                    provider=args.provider,
+                    ingest_interval=args.ingest_interval,
+                    distill_interval=args.distill_interval,
+                    lint_interval=args.lint_interval,
+                    ingest_limit=args.ingest_limit,
+                    distill_limit=args.distill_limit,
+                    lint_iterations=args.lint_iterations,
+                    model=args.model,
+                ),
+            )
+            print(json.dumps(result, indent=2, default=str))
+            return 0
+        if args.daemon_command == "status":
+            print(json.dumps(daemon_status(config).__dict__, indent=2, default=str))
+            return 0
+        if args.daemon_command == "stop":
+            print(json.dumps(stop_daemon(config), indent=2, default=str))
+            return 0
+
     if args.command == "serve":
         if args.provider == "all" and args.root:
             parser.error("--root can only be used with a single --provider")
@@ -283,6 +309,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     reset = subcommands.add_parser("reset-memory", help="Delete Codecomp runtime memory and Redis keys")
     reset.add_argument("--yes", action="store_true", help="Confirm destructive reset")
+
+    daemon = subcommands.add_parser("daemon", help="Manage the background memory daemon")
+    daemon_subcommands = daemon.add_subparsers(dest="daemon_command", required=True)
+    daemon_start = daemon_subcommands.add_parser("start", help="Start background ingest/distill/lint loop")
+    daemon_start.add_argument("--cwd", help="Working directory used to resolve active wikis")
+    daemon_start.add_argument("--provider", default="all", choices=["all", "claude", "codex", "cursor", "opencode"])
+    daemon_start.add_argument("--ingest-interval", type=int, default=60, help="Seconds between ingest cycles")
+    daemon_start.add_argument("--distill-interval", type=int, default=600, help="Seconds between distill cycles")
+    daemon_start.add_argument("--lint-interval", type=int, default=3600, help="Seconds between lint cycles")
+    daemon_start.add_argument("--ingest-limit", type=int, default=200, help="Maximum memories per ingest cycle")
+    daemon_start.add_argument("--distill-limit", type=int, default=50, help="Maximum memories per wiki distill cycle")
+    daemon_start.add_argument("--lint-iterations", type=int, default=1, help="Maximum agentic lint loops per wiki")
+    daemon_start.add_argument("--model", default="gpt-4.1-mini", help="OpenAI model for distill/lint")
+    daemon_subcommands.add_parser("status", help="Show daemon pid, phase, last runs, and log path")
+    daemon_subcommands.add_parser("stop", help="Stop the background daemon")
 
     serve = subcommands.add_parser("serve", help="Run server orchestration")
     serve.add_argument("--provider", default="all", choices=["all", "claude", "codex", "cursor", "opencode"])
