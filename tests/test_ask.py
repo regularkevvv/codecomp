@@ -1,5 +1,3 @@
-from dataclasses import asdict
-
 import codecomp.ask as ask_module
 from codecomp.config import CodecompConfig, RedisSettings
 from codecomp.models import NormalizedMemory, SourceRef
@@ -52,7 +50,7 @@ def test_ask_wiki_uses_cognee_and_includes_fallback_evidence(monkeypatch, tmp_pa
     assert result.raw_hits
 
 
-def test_tool_ask_returns_json_ready_results(monkeypatch, tmp_path):
+def test_tool_ask_returns_compact_results_by_default(monkeypatch, tmp_path):
     config = CodecompConfig(home=tmp_path / "home", redis=RedisSettings())
     registry_path = config.registry_path
     registry_path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,4 +76,53 @@ def test_tool_ask_returns_json_ready_results(monkeypatch, tmp_path):
 
     result = handle_tool_call(config, "ask", {"query": "q", "wiki": "opensource::codecomp"})
 
+    assert result == [
+        {
+            "query": "q",
+            "wiki": "opensource::codecomp",
+            "answer": "a",
+            "cognee_status": "ok",
+            "cognee_error": None,
+            "wiki_hit_count": 0,
+            "raw_hit_count": 0,
+        }
+    ]
+
+
+def test_tool_ask_can_return_verbose_evidence(monkeypatch, tmp_path):
+    config = CodecompConfig(home=tmp_path / "home", redis=RedisSettings())
+    registry_path = config.registry_path
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(
+        '{"wikis":[{"ref":"opensource::codecomp","roots":[],"description":""}]}',
+        encoding="utf-8",
+    )
+
+    fake_result = ask_module.AskResult(
+        query="q",
+        wiki="opensource::codecomp",
+        dataset="codecomp::opensource::codecomp",
+        answer="a",
+        cognee_status="ok",
+        cognee_error=None,
+        wiki_hits=[{"path": "pages/overview.md"}],
+        raw_hits=[{"id": "memory-1"}],
+    )
+    monkeypatch.setattr(
+        "codecomp.tool.handlers.ask_wiki",
+        lambda config, **kwargs: fake_result,
+    )
+
+    result = handle_tool_call(
+        config,
+        "ask",
+        {"query": "q", "wiki": "opensource::codecomp", "verbose": True},
+    )
+
     assert result == [fake_result.__dict__]
+
+
+def test_answer_text_extracts_cognee_search_results():
+    assert ask_module.answer_text(
+        [{"search_result": ["First answer.", "Second answer."]}]
+    ) == "First answer.\n\nSecond answer."

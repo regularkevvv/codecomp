@@ -7,6 +7,8 @@ should keep stable JSON output.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -67,8 +69,8 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         if args.command == "ask":
-            return _print(
-                handle_tool_call(
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                result = handle_tool_call(
                     config,
                     "ask",
                     {
@@ -76,9 +78,10 @@ def main(argv: list[str] | None = None) -> int:
                         "wiki": args.wiki,
                         "cwd": args.cwd or str(Path.cwd()),
                         "top_k": args.top_k,
+                        "verbose": args.verbose,
                     },
                 )
-            )
+            return _print(result)
 
         if args.command == "call":
             payload = json.loads(sys.stdin.read() or "{}")
@@ -126,6 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--wiki")
     ask.add_argument("--cwd")
     ask.add_argument("--top-k", type=int, default=5)
+    ask.add_argument("--verbose", action="store_true", help="Return full wiki/raw evidence")
 
     subcommands.add_parser("call", help="Read a JSON tool call from stdin")
     return parser

@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from redis.exceptions import RedisError
 
-from codecomp.ask import ask_wiki
+from codecomp.ask import answer_text, ask_wiki, compact_ask_result
 from codecomp.config import load_config
 from codecomp.daemon import DaemonSettings, daemon_status, start_daemon, stop_daemon
 from codecomp.distill import distill_wiki
@@ -88,11 +88,17 @@ def main(argv: list[str] | None = None) -> int:
         wiki_refs = [args.wiki] if args.wiki else [
             record.ref for record in registry.active_for_cwd(args.cwd or str(Path.cwd()))
         ]
-        results = [
-            ask_wiki(config, query=args.query, wiki_ref=wiki_ref, top_k=args.top_k).__dict__
-            for wiki_ref in wiki_refs
-        ]
-        print(json.dumps(results, indent=2, default=str))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            results = [
+                ask_wiki(config, query=args.query, wiki_ref=wiki_ref, top_k=args.top_k)
+                for wiki_ref in wiki_refs
+            ]
+        if args.verbose:
+            print(json.dumps([result.__dict__ for result in results], indent=2, default=str))
+        elif args.json:
+            print(json.dumps([compact_ask_result(result) for result in results], indent=2, default=str))
+        else:
+            print(_format_ask_text(results))
         return 0
 
     if args.command == "lint":
@@ -285,6 +291,8 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--wiki")
     ask.add_argument("--cwd")
     ask.add_argument("--top-k", type=int, default=5)
+    ask.add_argument("--json", action="store_true", help="Return compact JSON with evidence counts")
+    ask.add_argument("--verbose", action="store_true", help="Return full JSON with wiki/raw evidence")
 
     lint = subcommands.add_parser("lint", help="Agentically clean active wiki memory")
     lint.add_argument("--wiki")
@@ -349,6 +357,18 @@ def _wiki_create_payload(config, ref: str, record: dict) -> dict:
             "pages": str(root / "pages"),
         },
     }
+
+
+def _format_ask_text(results) -> str:
+    chunks = []
+    for result in results:
+        header = f"[{result.wiki}]"
+        body = answer_text(result.answer).strip() or "(no answer)"
+        evidence = f"Evidence: {len(result.wiki_hits)} wiki hits, {len(result.raw_hits)} raw hits"
+        if result.cognee_error:
+            evidence += f"; Cognee error: {result.cognee_error}"
+        chunks.append(f"{header}\n{body}\n\n{evidence}")
+    return "\n\n---\n\n".join(chunks)
 
 
 def _wiki_profile_from_args(args) -> WikiProfile:

@@ -6,7 +6,7 @@ from typing import Any
 
 from redis.exceptions import RedisError
 
-from codecomp.ask import ask_wiki
+from codecomp.ask import ask_wiki, compact_ask_result
 from codecomp.config import CodecompConfig
 from codecomp.storage import RedisRawMemoryStore
 from codecomp.wiki import WikiRegistry
@@ -91,15 +91,18 @@ def handle_tool_call(config: CodecompConfig, name: str, arguments: dict[str, Any
             wikis = [requested_wiki]
         else:
             wikis = [record.ref for record in registry.active_for_cwd(arguments.get("cwd"))]
-        return [
+        results = [
             ask_wiki(
                 config,
                 query=query,
                 wiki_ref=wiki_ref,
                 top_k=int(arguments.get("top_k", 5)),
-            ).__dict__
+            )
             for wiki_ref in wikis
         ]
+        if arguments.get("verbose"):
+            return [result.__dict__ for result in results]
+        return [compact_ask_result(result) for result in results]
 
     raise ValueError(f"Unknown tool: {name}")
 

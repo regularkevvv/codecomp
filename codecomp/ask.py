@@ -25,6 +25,42 @@ class AskResult:
     raw_hits: list[dict[str, Any]]
 
 
+def compact_ask_result(result: AskResult) -> dict[str, Any]:
+    return {
+        "query": result.query,
+        "wiki": result.wiki,
+        "answer": answer_text(result.answer),
+        "cognee_status": result.cognee_status,
+        "cognee_error": result.cognee_error,
+        "wiki_hit_count": len(result.wiki_hits),
+        "raw_hit_count": len(result.raw_hits),
+    }
+
+
+def answer_text(answer: Any) -> str:
+    if answer is None:
+        return ""
+    if isinstance(answer, str):
+        return answer
+    if isinstance(answer, list):
+        parts = []
+        for item in answer:
+            if isinstance(item, dict):
+                search_result = item.get("search_result")
+                if isinstance(search_result, list):
+                    parts.extend(str(value) for value in search_result)
+                elif search_result is not None:
+                    parts.append(str(search_result))
+                elif "answer" in item:
+                    parts.append(str(item["answer"]))
+                else:
+                    parts.append(str(item))
+            else:
+                parts.append(str(item))
+        return "\n\n".join(part for part in parts if part)
+    return str(answer)
+
+
 def ask_wiki(
     config: CodecompConfig,
     *,
